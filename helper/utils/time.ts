@@ -74,6 +74,32 @@ export function toLocalDateString(d: Date = new Date()): string {
 }
 
 /**
+ * Format a Date as "YYYY-MM-DD HH:mm" in Asia/Tokyo timezone.
+ *
+ * データエクスポート (SalonOne 取込形式の「開始日時 / 終了日時 / 回答日時」)
+ * などで、サーバー UTC のずれを避けつつ日本時間の分単位まで書き出すために
+ * 使う。`toLocalDateString` の日時版。
+ */
+export function toLocalDateTimeString(d: Date): string {
+  if (isNaN(d.getTime())) return "";
+  const parts = new Intl.DateTimeFormat("en-CA", {
+    timeZone: "Asia/Tokyo",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value ?? "";
+  // 24:xx を 00:xx に正規化 (一部環境で midnight が 24 になる)
+  const hour = get("hour") === "24" ? "00" : get("hour");
+  return `${get("year")}-${get("month")}-${get("day")} ${hour}:${get(
+    "minute"
+  )}`;
+}
+
+/**
  * Calculate how many time slots a duration spans
  */
 export function durationToSlotCount(

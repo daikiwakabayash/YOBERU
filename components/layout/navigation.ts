@@ -27,6 +27,7 @@ import {
   FileSignature,
   KeyRound,
   FlaskConical,
+  DownloadCloud,
   type LucideIcon,
 } from "lucide-react";
 
@@ -110,6 +111,12 @@ export const NAVIGATION: NavGroup[] = [
       { name: "売上", href: "/sales", icon: BarChart3 },
       { name: "マーケティング", href: "/marketing", icon: Sparkles },
       { name: "再来店促進", href: "/reengagement", icon: HeartHandshake },
+    ],
+  },
+  {
+    label: "データ管理",
+    items: [
+      { name: "データエクスポート", href: "/data-export", icon: DownloadCloud },
     ],
   },
 ];
