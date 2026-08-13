@@ -11,11 +11,19 @@ import { Button } from "@/components/ui/button";
  * - SalonOne 取込形式 (.xlsx): 別システム移行用のメイン導線
  * - 全テーブル生データ (.zip / CSV): 参考用のまるごとダンプ
  */
-export function DataExportPanel({ brandLabel }: { brandLabel: string }) {
-  const [loading, setLoading] = useState<null | "salonone" | "raw">(null);
+export function DataExportPanel({
+  brandLabel,
+  shopLabel,
+}: {
+  brandLabel: string;
+  shopLabel: string;
+}) {
+  const [loading, setLoading] = useState<
+    null | "salonone-shop" | "salonone-brand" | "raw"
+  >(null);
 
   async function download(
-    kind: "salonone" | "raw",
+    kind: "salonone-shop" | "salonone-brand" | "raw",
     url: string,
     fallbackName: string
   ) {
@@ -59,10 +67,16 @@ export function DataExportPanel({ brandLabel }: { brandLabel: string }) {
   return (
     <div className="space-y-6">
       <div className="rounded-lg border border-blue-100 bg-blue-50 p-4 text-sm text-blue-900">
-        <div className="font-bold">エクスポート対象: {brandLabel}</div>
+        <div className="font-bold">
+          現在の店舗: {shopLabel}
+          <span className="ml-2 font-normal text-blue-700">
+            / ブランド: {brandLabel}
+          </span>
+        </div>
         <p className="mt-1 leading-relaxed">
-          現在選択中のブランドに紐づく全データ (顧客・カルテ・予約・会計・
-          問診票・マスタ類) を書き出します。他ブランドのデータは含まれません。
+          特定の店舗 (例: YOBERU 池袋) だけを移行する場合は、右上の店舗切替で
+          その店舗を選んでから「この店舗のみ」でダウンロードしてください。
+          他ブランドのデータは含まれません。
         </p>
       </div>
 
@@ -93,23 +107,41 @@ export function DataExportPanel({ brandLabel }: { brandLabel: string }) {
                 再設定してください。
               </li>
             </ul>
-            <div className="mt-4">
+            <div className="mt-4 flex flex-wrap gap-2">
               <Button
                 onClick={() =>
                   download(
-                    "salonone",
-                    "/api/export/salonone",
-                    "SalonOne_import.xlsx"
+                    "salonone-shop",
+                    "/api/export/salonone?scope=shop",
+                    "SalonOne_import_shop.xlsx"
                   )
                 }
                 disabled={loading !== null}
               >
-                {loading === "salonone" ? (
+                {loading === "salonone-shop" ? (
                   <Loader2 className="animate-spin" />
                 ) : (
                   <Download />
                 )}
-                SalonOne 形式でダウンロード
+                この店舗のみ ({shopLabel})
+              </Button>
+              <Button
+                variant="outline"
+                onClick={() =>
+                  download(
+                    "salonone-brand",
+                    "/api/export/salonone?scope=brand",
+                    "SalonOne_import_brand.xlsx"
+                  )
+                }
+                disabled={loading !== null}
+              >
+                {loading === "salonone-brand" ? (
+                  <Loader2 className="animate-spin" />
+                ) : (
+                  <Download />
+                )}
+                ブランド全店舗
               </Button>
             </div>
           </div>

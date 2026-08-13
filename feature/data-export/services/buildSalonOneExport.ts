@@ -156,65 +156,94 @@ function answerFormat(type: string): string {
 export interface SalonOneExport {
   sheets: Sheet[];
   counts: Record<string, number>;
+  /** スコープ対象の店舗名 (店舗単位エクスポート時のみ) */
+  shopName: string | null;
+}
+
+export interface BuildSalonOneOptions {
+  /**
+   * 指定すると、その店舗 1 店だけにスコープを絞る (例: YOBERU 池袋)。
+   * null / 未指定ならブランド配下の全店舗。
+   */
+  shopId?: number | null;
 }
 
 export async function buildSalonOneExport(
   supabase: SupabaseClient,
   brandId: number,
-  generatedAtIso: string
+  generatedAtIso: string,
+  options: BuildSalonOneOptions = {}
 ): Promise<SalonOneExport> {
-  const byBrand = (q: { eq: (c: string, v: unknown) => unknown }) =>
-    q.eq("brand_id", brandId);
+  const shopId = options.shopId ?? null;
+  const scopeShop = shopId != null;
+
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  type Q = any;
+  // shops テーブル (PK=id) のスコープ
+  const scopeShops = (q: Q) =>
+    scopeShop ? q.eq("brand_id", brandId).eq("id", shopId) : q.eq("brand_id", brandId);
+  // 店舗限定テーブル (shop_id NOT NULL) のスコープ
+  const scopeByShop = (q: Q) =>
+    scopeShop
+      ? q.eq("brand_id", brandId).eq("shop_id", shopId)
+      : q.eq("brand_id", brandId);
+  // ハイブリッドテーブル (shop_id 任意, NULL=ブランド共通) のスコープ:
+  // 対象店舗 + ブランド共通の両方を含める
+  const scopeHybrid = (q: Q) =>
+    scopeShop
+      ? q.eq("brand_id", brandId).or(`shop_id.eq.${shopId},shop_id.is.null`)
+      : q.eq("brand_id", brandId);
+  const byBrand = (q: Q) => q.eq("brand_id", brandId);
 
   // ---- マスタ取得 ----
   const shops = await fetchAll(
     supabase,
     "shops",
     "id, name, zip_code, address, phone_number, email1, sort_number",
-    byBrand
+    scopeShops
   );
   const staffs = await fetchAll(
     supabase,
     "staffs",
     "id, shop_id, name, phone_number, user_id",
-    byBrand
+    scopeByShop
   );
   const users = await fetchAll(supabase, "users", "id, email", byBrand);
   const categories = await fetchAll(
     supabase,
     "menu_categories",
     "id, shop_id, name, sort_number",
-    byBrand
+    scopeHybrid
   );
   const menus = await fetchAll(
     supabase,
     "menus",
     "id, shop_id, category_id, menu_manage_id, name, price, duration, sort_number",
-    byBrand
+    scopeHybrid
   );
   const facilities = await fetchAll(
     supabase,
     "facilities",
     "id, shop_id, name, max_book_count, allocate_order",
-    byBrand
+    scopeByShop
   );
   const customers = await fetchAll(
     supabase,
     "customers",
     "id, code, shop_id, last_name, first_name, last_name_kana, first_name_kana, phone_number_1, gender, birth_date, zip_code, address, email",
-    byBrand
+    scopeByShop
   );
   const appointments = await fetchAll(
     supabase,
     "appointments",
     "id, shop_id, customer_id, staff_id, menu_manage_id, start_at, end_at, sales, memo, customer_record, status",
-    byBrand
+    scopeByShop
   );
   const questionnaires = await fetchAll(
     supabase,
     "questionnaires",
     "id, shop_id, title, questions",
-    byBrand
+    scopeHybrid
   );
   const questionnaireIds = questionnaires.map((q) => q.id);
   const responses =
@@ -231,6 +260,10 @@ export async function buildSalonOneExport(
   // ---- lookup マップ ----
   const shopName = new Map<number, string>();
   for (const s of shops) shopName.set(s.id, s.name ?? "");
+  // 店舗単位エクスポート時の対象店舗名。ブランド共通 (shop_id=null) の
+  // メニュー/カテゴリを、その店舗に取り込めるよう店舗名で補完するのに使う。
+  const targetShopName: string =
+    scopeShop && shopId != null ? shopName.get(shopId) ?? "" : "";
   const staffName = new Map<number, string>();
   for (const s of staffs) staffName.set(s.id, s.name ?? "");
   const userEmail = new Map<number, string>();
@@ -291,7 +324,8 @@ export async function buildSalonOneExport(
   const catRows: CellValue[][] = [HEADERS.menuCategory.slice()];
   for (const c of categories) {
     catRows.push([
-      c.shop_id ? shopName.get(c.shop_id) ?? "" : "", // null = ブランド共通
+      // null = ブランド共通。店舗単位出力時は対象店舗名で補完 (必須列のため)
+      c.shop_id ? shopName.get(c.shop_id) ?? "" : targetShopName,
       c.name ?? "",
       c.sort_number ?? "",
     ]);
@@ -301,7 +335,7 @@ export async function buildSalonOneExport(
   const menuRows: CellValue[][] = [HEADERS.menu.slice()];
   for (const m of menus) {
     menuRows.push([
-      m.shop_id ? shopName.get(m.shop_id) ?? "" : "",
+      m.shop_id ? shopName.get(m.shop_id) ?? "" : targetShopName,
       m.category_id ? categoryName.get(m.category_id) ?? "" : "",
       m.name ?? "",
       typeof m.price === "number" ? m.price : m.price ?? "",
@@ -405,7 +439,15 @@ export async function buildSalonOneExport(
   }
   const qrHeader: CellValue[] = [...HEADERS.qResponseFixed, ...labelOrder];
   const qrRows: CellValue[][] = [qrHeader];
+  // 店舗単位出力時: ブランド共通問診票の回答には他店舗顧客の回答も
+  // 混ざり得るため、対象店舗の顧客に紐づく回答だけに絞る。
+  const scopedCustIds = new Set<number>(customers.map((c) => c.id));
+  let qrCount = 0;
   for (const r of responses) {
+    if (scopeShop) {
+      if (r.customer_id == null || !scopedCustIds.has(r.customer_id)) continue;
+    }
+    qrCount++;
     const questions = qQuestions.get(r.questionnaire_id) ?? [];
     const answers = (r.answers as Record<string, string | string[]>) ?? {};
     // label -> value (この回答の問診票の設問だけ埋める)
@@ -477,8 +519,8 @@ export async function buildSalonOneExport(
     予約: appointments.length,
     カルテ: karteRows.length - 1,
     問診票設問: qqRows.length - 1,
-    問診票回答: responses.length,
+    問診票回答: qrCount,
   };
 
-  return { sheets, counts };
+  return { sheets, counts, shopName: scopeShop ? targetShopName : null };
 }
